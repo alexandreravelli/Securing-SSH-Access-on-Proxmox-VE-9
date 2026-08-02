@@ -19,13 +19,21 @@ This guide allows you to:
 ## ⚙️ Prerequisites
 
 - Initial access as `root` to your Proxmox server (via SSH or the web interface shell)
-- Your SSH public key (contained in a file like `~/.ssh/id_rsa.pub` or `~/.ssh/id_ed25519.pub` on your local machine)
+- Your SSH public key (contained in a file like `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub` on your local machine)
 
 ## 🚀 Installation
 
 ### Step 1: Create the Administrative User
 
 We create a standard user (e.g., `pveadmin`) who will obtain root privileges only when necessary via the `sudo` command.
+
+**Install sudo:**
+
+Proxmox VE does not ship with `sudo` by default (its primary management user is `root`), so install it first:
+
+```bash
+apt update && apt install sudo
+```
 
 **Create the user:**
 
@@ -59,7 +67,7 @@ chmod 700 ~/.ssh
 
 # Add your public key to the authorized_keys file
 # REPLACE the content in quotes with YOUR complete public key
-echo "ssh-rsa AAAA... your_email@machine" >> ~/.ssh/authorized_keys
+echo "ssh-ed25519 AAAA... your_email@machine" >> ~/.ssh/authorized_keys
 
 # Apply security permissions to the file
 chmod 600 ~/.ssh/authorized_keys
@@ -67,6 +75,8 @@ chmod 600 ~/.ssh/authorized_keys
 # Return to the root session
 exit
 ```
+
+> **Tip:** From your local machine, `ssh-copy-id pveadmin@YOUR_PROXMOX_IP` achieves the same result and creates the directory and permissions for you.
 
 **For the root user:**
 
@@ -78,11 +88,13 @@ mkdir -p /root/.ssh
 chmod 700 /root/.ssh
 
 # Add your public key to root's authorized_keys file
-echo "ssh-rsa AAAA... your_email@machine" >> /root/.ssh/authorized_keys
+echo "ssh-ed25519 AAAA... your_email@machine" >> /root/.ssh/authorized_keys
 
 # Apply security permissions
 chmod 600 /root/.ssh/authorized_keys
 ```
+
+> **Cluster note:** On Proxmox VE, `/root/.ssh/authorized_keys` is typically a symlink to `/etc/pve/priv/authorized_keys`, a file shared by all nodes of a cluster. A key added here therefore grants root access to **every** node. This has no impact on a standalone node.
 
 ### Step 3: Critical Connection Verification
 
@@ -108,6 +120,8 @@ Now that key-based access is functional, we can disable less secure connection m
 nano /etc/ssh/sshd_config
 ```
 
+> **Note (Debian 13 / Proxmox VE 9):** `sshd_config` begins with `Include /etc/ssh/sshd_config.d/*.conf`, and OpenSSH keeps the **first** value it encounters for each option. Any file in that directory therefore silently overrides what you set below. The directory is empty on a standard Proxmox ISO install, but check it to be safe: `ls /etc/ssh/sshd_config.d/`
+
 **Modify or add the following lines:**
 
 Make sure they are not commented out (no `#` at the beginning).
@@ -128,11 +142,25 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 ```
 
-**Restart the SSH service to apply the changes:**
+**Validate the configuration, then restart the SSH service:**
 
 ```bash
-systemctl restart sshd
+# Check the syntax first — a typo here can lock you out
+sshd -t
+
+# Restart the service ('ssh' is the canonical unit name on Debian; 'sshd' works as an alias)
+systemctl restart ssh
 ```
+
+Restarting does not terminate your current SSH sessions. Prefer `restart` over `reload`: on Debian 13, `systemctl reload ssh` fails with "Cannot bind any address" when socket activation (`ssh.socket`) is enabled.
+
+**Verify the effective configuration:**
+
+```bash
+sshd -T | grep -Ei 'permitrootlogin|passwordauthentication'
+```
+
+Expected output: `permitrootlogin prohibit-password` and `passwordauthentication no`.
 
 ### Step 5: Integration with Proxmox Web Interface
 
@@ -170,6 +198,8 @@ The `pveadmin` user exists on the system but not yet in Proxmox management. We w
    - Choose your preferred method (TOTP, WebAuthn, or Recovery Keys)
    - Follow the setup wizard
 
+   > **Note:** TOTP protects the web interface and API only. SSH access is not affected — it is already secured by your SSH key.
+
 ## ✅ Final Result
 
 You can now log out of the web interface and reconnect with the `pveadmin` user.
@@ -178,7 +208,7 @@ You can now log out of the web interface and reconnect with the `pveadmin` user.
 - ✅ Daily SSH access is done via `pveadmin`, a user with standard privileges
 - ✅ Administrative tasks on the command line require `sudo`, ensuring better traceability
 - ✅ Authentication is secured by a cryptographically robust SSH key
-- ✅ The new `pveadmin` user has full access to the web interface, equivalent to root
+- ✅ The new `pveadmin` user has full access to the web interface via the `Administrator` role (a few low-level operations, such as ACME account management, remain reserved for `root@pam`)
 - ✅ Two-Factor Authentication (MFA) adds an extra layer of security to web interface access
 
 ## 🔒 Best Practices
